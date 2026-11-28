@@ -153,7 +153,7 @@ async fn preview_projects_the_latest_main_window_and_rebuilds_on_restore() {
     assert_eq!(
         rows[39],
         json!({"role": "compaction", "entryId": "compact", "tokensBefore": 320,
-        "retainedMessages": 1, "timestamp": compaction.base().timestamp})
+        "retainedMessages": 1, "summary": "summary", "timestamp": compaction.base().timestamp})
     );
     drop(storage);
 
