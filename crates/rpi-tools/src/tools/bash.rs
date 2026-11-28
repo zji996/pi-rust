@@ -115,6 +115,11 @@ pub struct BashToolOptions {
     pub default_timeout: Option<f64>,
     /// Optional async hook that can adjust command, cwd, and environment.
     pub prepare: Option<BashPrepare>,
+    /// Annotate a failing result with a bracketed note (`[exit code 7]`,
+    /// `[terminated by signal 15]`, `[cancelled]`, `[timed out after 2s]`)
+    /// instead of upstream's prose status line. Off by default: the text is
+    /// then upstream's, byte for byte.
+    pub result_notes: bool,
 }
 
 /// The built-in `bash` tool. Holds an `Arc<dyn ExecutionEnv>` (read-only view
@@ -332,22 +337,35 @@ impl AgentTool for BashTool {
             }))
         }
         if capture.cancelled {
+            let status = if self.options.result_notes {
+                "[cancelled]"
+            } else {
+                "Command aborted"
+            };
             return Err(structured_failure(
-                append_status("Command aborted".into()),
+                append_status(status.into()),
                 BashFailureKind::Cancelled,
                 &mut details,
             ));
         }
         if let Some(ee) = &capture.execution_error {
             if ee.code == ExecutionErrorCode::Timeout {
-                // `timeout` is `Option<f64>` in seconds; `{timeout:?}` used to render
-                // `Some(2.0)`, so the message read "timed out after Some(2.0) seconds".
-                let limit = match timeout {
-                    Some(secs) => format!("after {secs}s"),
-                    None => "".to_string(),
+                let status = if self.options.result_notes {
+                    match timeout {
+                        Some(secs) => format!("[timed out after {secs}s]"),
+                        None => "[timed out]".to_string(),
+                    }
+                } else {
+                    // `timeout` is `Option<f64>` in seconds; `{timeout:?}` used to render
+                    // `Some(2.0)`, so the message read "timed out after Some(2.0) seconds".
+                    let limit = match timeout {
+                        Some(secs) => format!("after {secs}s"),
+                        None => "".to_string(),
+                    };
+                    format!("Command timed out {limit}")
                 };
                 return Err(structured_failure(
-                    append_status(format!("Command timed out {limit}")),
+                    append_status(status),
                     BashFailureKind::Timeout,
                     &mut details,
                 ));
@@ -360,12 +378,27 @@ impl AgentTool for BashTool {
         }
         if let Some(code) = capture.exit_code {
             if code != 0 {
+                let status = if self.options.result_notes {
+                    format!("[exit code {code}]")
+                } else {
+                    format!("Command exited with code {code}")
+                };
                 return Err(structured_failure(
-                    append_status(format!("Command exited with code {code}")),
+                    append_status(status),
                     BashFailureKind::CommandFailed,
                     &mut details,
                 ));
             }
+        }
+        // A signal kill collapses to exit 0 in the capture (the TS `code ?? 0`
+        // rule). Only the notes mode says so; upstream keeps treating it as a
+        // successful run.
+        if let (true, Some(signal)) = (self.options.result_notes, capture.signal) {
+            return Err(structured_failure(
+                append_status(format!("[terminated by signal {signal}]")),
+                BashFailureKind::CommandFailed,
+                &mut details,
+            ));
         }
         let text = if output_text.is_empty() {
             "(no output)".to_string()
