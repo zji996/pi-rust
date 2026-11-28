@@ -273,6 +273,11 @@ pub struct Settings {
     /// Off ⇒ the tool's own message, byte for byte.
     #[serde(default)]
     pub tool_error_hints: Option<bool>,
+    /// `readImageDraft` (aia): `read` shows an image as a ~0.4 MP draft first,
+    /// and gains a `box` argument that crops one region from the original
+    /// resolution (Norvane 0117). Off ⇒ upstream's read schema, text and bytes.
+    #[serde(default)]
+    pub read_image_draft: Option<bool>,
 }
 
 /// upstream's `terminal` settings block (`TerminalSettings`). Only the fields
@@ -402,6 +407,11 @@ impl Settings {
     /// Whether a failed tool call carries a next-step hint line.
     pub fn tool_error_hints(&self) -> bool {
         self.tool_error_hints.unwrap_or(false)
+    }
+
+    /// Whether `read` returns an image as a draft and accepts `box`.
+    pub fn read_image_draft(&self) -> bool {
+        self.read_image_draft.unwrap_or(false)
     }
 
     /// Terminal progress indicator. rpi's flat `showTerminalProgress` wins;
@@ -1364,6 +1374,14 @@ mod scoped_tests {
         assert!(on.tool_error_hints());
         // Absent keeps the tools' own error text.
         assert!(!Settings::default().tool_error_hints());
+    }
+
+    #[test]
+    fn read_image_draft_is_read_from_settings() {
+        let on: Settings = serde_json::from_str(r#"{"readImageDraft":true}"#).unwrap();
+        assert!(on.read_image_draft());
+        // Absent keeps upstream's read schema, text and image bytes.
+        assert!(!Settings::default().read_image_draft());
     }
 
     #[test]
