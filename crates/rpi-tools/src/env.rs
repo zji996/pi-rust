@@ -78,12 +78,16 @@ impl From<Vec<u8>> for FileContent {
 
 /// Result of `Shell::exec`. Mirrors the TS inline return type
 /// `{ stdout, stderr, exitCode }`. Signal kills collapse to `exit_code: 0`
-/// (matching the TS `code ?? 0` rule).
+/// (matching the TS `code ?? 0` rule); `signal` is the signal number where the
+/// platform reports one (Unix), so a caller that wants to say *why* a command
+/// died can — the exit code alone cannot.
 #[derive(Debug, Clone)]
 pub struct ShellOutput {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
+    /// `Some(n)` when the process was terminated by signal `n`.
+    pub signal: Option<i32>,
 }
 
 /// Mirrors TS `ShellExecOptions` (note: `timeout` is in **seconds**, matching
@@ -544,6 +548,20 @@ pub trait Shell: Send + Sync {
         result.map(|output| output.exit_code)
     }
 
+    /// Like [`Shell::exec_streamed`], also returning the terminating signal when
+    /// the backend reports one. Defaults to forwarding [`Shell::exec_streamed`]
+    /// with no signal so existing custom backends keep working.
+    async fn exec_streamed_with_signal<'a>(
+        &'a self,
+        command: &str,
+        options: ShellExecOptions<'a>,
+        output: tokio::sync::mpsc::Sender<String>,
+    ) -> Result<(i32, Option<i32>), ExecutionError> {
+        self.exec_streamed(command, options, output)
+            .await
+            .map(|code| (code, None))
+    }
+
     /// Like [`Shell::exec_streamed`], but tags each chunk with its source:
     /// `false` for stdout and `true` for stderr. Used by capture filters that
     /// must keep per-stream records intact while both pipes are drained.
@@ -578,6 +596,19 @@ pub trait Shell: Send + Sync {
         };
         let (result, ()) = tokio::join!(self.exec(command, options), forward);
         result.map(|output| output.exit_code)
+    }
+
+    /// Like [`Shell::exec_streamed_tagged`], also returning the terminating
+    /// signal when the backend reports one.
+    async fn exec_streamed_tagged_with_signal<'a>(
+        &'a self,
+        command: &str,
+        options: ShellExecOptions<'a>,
+        output: tokio::sync::mpsc::Sender<(bool, String)>,
+    ) -> Result<(i32, Option<i32>), ExecutionError> {
+        self.exec_streamed_tagged(command, options, output)
+            .await
+            .map(|code| (code, None))
     }
 
     /// Best-effort, never returns `Err`. Mirrors TS `Shell.cleanup`.

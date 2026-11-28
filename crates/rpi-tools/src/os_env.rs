@@ -1864,10 +1864,12 @@ impl OsExecutionEnv {
             return Err(ExecutionError::aborted());
         }
         let exit_code = status.code().unwrap_or(0);
+        let signal = status_signal(&status);
         Ok(ShellOutput {
             stdout: stdout_buf,
             stderr: stderr_buf,
             exit_code,
+            signal,
         })
     }
 }
@@ -1893,6 +1895,17 @@ impl Shell for OsExecutionEnv {
             .map(|result| result.exit_code)
     }
 
+    async fn exec_streamed_with_signal<'a>(
+        &'a self,
+        command: &str,
+        options: ShellExecOptions<'a>,
+        output: tokio::sync::mpsc::Sender<String>,
+    ) -> Result<(i32, Option<i32>), ExecutionError> {
+        self.exec_inner(command, options, Streamed::Merged(&output))
+            .await
+            .map(|result| (result.exit_code, result.signal))
+    }
+
     async fn exec_streamed_tagged<'a>(
         &'a self,
         command: &str,
@@ -1902,6 +1915,17 @@ impl Shell for OsExecutionEnv {
         self.exec_inner(command, options, Streamed::Tagged(&output))
             .await
             .map(|result| result.exit_code)
+    }
+
+    async fn exec_streamed_tagged_with_signal<'a>(
+        &'a self,
+        command: &str,
+        options: ShellExecOptions<'a>,
+        output: tokio::sync::mpsc::Sender<(bool, String)>,
+    ) -> Result<(i32, Option<i32>), ExecutionError> {
+        self.exec_inner(command, options, Streamed::Tagged(&output))
+            .await
+            .map(|result| (result.exit_code, result.signal))
     }
 
     async fn cleanup(&self) {
@@ -1920,6 +1944,20 @@ impl MutatingEnv for OsExecutionEnv {
     fn mutation_registry(&self) -> &MutationQueueRegistry {
         &self.registry
     }
+}
+
+/// The signal number that terminated `status`, when the platform reports one.
+/// `exit_code` collapses such a kill to 0 (the TS `code ?? 0` rule), so this is
+/// the only way to tell "exited 0" from "killed".
+#[cfg(unix)]
+fn status_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal()
+}
+
+#[cfg(not(unix))]
+fn status_signal(_status: &std::process::ExitStatus) -> Option<i32> {
+    None
 }
 
 #[cfg(test)]

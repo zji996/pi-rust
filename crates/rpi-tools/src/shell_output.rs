@@ -44,6 +44,8 @@ pub struct ShellCaptureResult {
     pub full_output_path: Option<PathBuf>,
     pub last_line_bytes: usize,
     pub exit_code: Option<i32>,
+    /// Terminating signal number when the child was killed by a signal.
+    pub signal: Option<i32>,
     pub cancelled: bool,
     pub truncated: bool,
     pub execution_error: Option<ExecutionError>,
@@ -428,12 +430,12 @@ pub(crate) async fn execute_shell_with_capture_filtered(
     };
     let (exec_result, progress) = if filter.requires_stream_tags() {
         let (sender, receiver) = mpsc::channel::<(bool, String)>(NATIVE_OUTPUT_QUEUE);
-        let exec = env.exec_streamed_tagged(command, exec_options, sender);
+        let exec = env.exec_streamed_tagged_with_signal(command, exec_options, sender);
         let collect = collect_chunks(env, ChunkStream::Tagged(receiver), on_chunk, filter);
         tokio::join!(exec, collect)
     } else {
         let (sender, receiver) = mpsc::channel::<String>(NATIVE_OUTPUT_QUEUE);
-        let exec = env.exec_streamed(command, exec_options, sender);
+        let exec = env.exec_streamed_with_signal(command, exec_options, sender);
         let collect = collect_chunks(env, ChunkStream::Untagged(receiver), on_chunk, filter);
         tokio::join!(exec, collect)
     };
@@ -441,10 +443,10 @@ pub(crate) async fn execute_shell_with_capture_filtered(
         || exec_result
             .as_ref()
             .is_err_and(|error| error.code == ExecutionErrorCode::Aborted);
-    let (exit_code, execution_error) = match exec_result {
-        _ if cancelled => (None, None),
-        Ok(code) => (Some(code), None),
-        Err(error) if return_execution_errors => (None, Some(error)),
+    let (exit_code, signal, execution_error) = match exec_result {
+        _ if cancelled => (None, None, None),
+        Ok((code, signal)) => (Some(code), signal, None),
+        Err(error) if return_execution_errors => (None, None, Some(error)),
         Err(error) => {
             if let Some(path) = progress.full_output_path {
                 let _ = env.remove(&path.to_string_lossy(), false, true, None).await;
@@ -459,6 +461,7 @@ pub(crate) async fn execute_shell_with_capture_filtered(
         full_output_path: progress.full_output_path,
         last_line_bytes: progress.last_line_bytes,
         exit_code,
+        signal,
         cancelled,
         execution_error,
     })
@@ -660,6 +663,7 @@ mod tests {
                 stdout: "line-0\n".into(),
                 stderr: String::new(),
                 exit_code: 0,
+                signal: None,
             })
         }
         async fn exec_streamed<'a>(
