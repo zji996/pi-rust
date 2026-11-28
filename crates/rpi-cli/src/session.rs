@@ -3528,13 +3528,27 @@ fn build_tools_bound(
     #[cfg(target_os = "windows")]
     all.push(("powershell", HarnessTool::new(create_powershell_tool(ctx))));
 
+    // Saved user defaults, read once from `home`: `defaultTools` and
+    // `toolErrorHints` both live there.
+    let settings = home.settings().unwrap_or_default();
+
+    // `toolErrorHints`: append one English next-step line after a failed
+    // read/edit/write/bash call, leaving the error text itself untouched. Off
+    // (the default), the tools are the upstream ones with upstream's text.
+    // Replaces only `tool.tool` so each entry's `ToolReplay` policy stays intact.
+    if settings.tool_error_hints() {
+        for (name, tool) in all.iter_mut() {
+            if matches!(*name, "read" | "bash" | "edit" | "write") {
+                tool.tool = rpi_tools::with_next_steps(Arc::clone(&tool.tool));
+            }
+        }
+    }
+
     // Apply default_tools from settings (if no CLI override)
     if args.tools.is_none() && args.resource_config.is_none() && args.resource_transition.is_none()
     {
-        if let Ok(settings) = home.settings() {
-            if let Some(default_tools) = &settings.default_tools {
-                all.retain(|(name, _)| default_tools.iter().any(|t| t == name));
-            }
+        if let Some(default_tools) = &settings.default_tools {
+            all.retain(|(name, _)| default_tools.iter().any(|t| t == name));
         }
     }
 
