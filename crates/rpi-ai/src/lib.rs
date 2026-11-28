@@ -26,8 +26,8 @@ pub mod provider;
 pub mod providers;
 pub(crate) mod redact;
 pub mod schema;
-#[cfg(feature = "providers")]
-pub(crate) mod strict_schema;
+#[doc(hidden)]
+pub mod strict_schema;
 pub mod types;
 
 // Flat re-exports — consumers do `use rpi_ai::Message` not `rpi_ai::types::Message`.

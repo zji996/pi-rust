@@ -84,7 +84,7 @@ fn is_structured(schema: &Value) -> bool {
 /// and OpenAI accept. Mirrors `makeJsonSchemaNodeStrict`. Returns `Err(())`
 /// when a construct the strict mode rejects is present (the caller falls back
 /// to the non-strict schema).
-pub(crate) fn make_strict_json_schema(schema: &Value) -> Result<Value, ()> {
+pub fn make_strict_json_schema(schema: &Value) -> Result<Value, ()> {
     // A strict schema is sent as is, so one with top-level combinators would reach providers
     // that reject them (Anthropic). Decline; the caller sends the sanitized non-strict schema.
     if crate::schema::has_top_level_combinators(schema) {
@@ -192,7 +192,7 @@ fn make_strict_node(schema: &mut Value) -> Result<(), ()> {
 /// `strict: true` alongside an untransformed schema is a hard HTTP 400 from
 /// OpenAI (`'additionalProperties' is required to be supplied and to be
 /// false`), which is how the built-in tools used to fail.
-pub(crate) fn strict_tool_parameters(tool: &Tool) -> Option<Value> {
+pub fn strict_tool_parameters(tool: &Tool) -> Option<Value> {
     let config = tool.constrained_sampling.as_ref()?;
     if !matches!(config, ConstrainedSamplingConfig::JsonSchema { .. }) {
         return None;
@@ -212,5 +212,52 @@ mod top_level_combinator_tests {
         assert!(make_strict_json_schema(&schema).is_err());
         let plain = json!({"type":"object","properties":{"x":{"type":"string"}}});
         assert!(make_strict_json_schema(&plain).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_nullable_array_survives_strict_transform() {
+        let schema = json!({
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": { "type": "string" },
+                "box": {
+                    "type": ["array", "null"],
+                    "default": null,
+                    "items": { "type": "integer", "minimum": 0, "maximum": 1000 },
+                    "minItems": 4,
+                    "maxItems": 4
+                }
+            }
+        });
+        let strict = make_strict_json_schema(&schema)
+            .expect("nullable array property must pass strict transform");
+        assert_eq!(strict["additionalProperties"], json!(false));
+        assert_eq!(
+            strict["properties"]["box"]["type"],
+            json!(["array", "null"])
+        );
+        assert!(schema_allows_null(&strict["properties"]["box"]));
+    }
+
+    #[test]
+    fn optional_non_nullable_array_fails_strict_transform() {
+        let schema = json!({
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": { "type": "string" },
+                "box": {
+                    "type": "array",
+                    "items": { "type": "integer" }
+                }
+            }
+        });
+        assert!(make_strict_json_schema(&schema).is_err());
     }
 }

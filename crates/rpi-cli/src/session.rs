@@ -3544,10 +3544,35 @@ fn build_tools_bound(
     if args.no_tools {
         return Vec::new();
     }
+    // Saved user defaults, read once from `home`: `readImageDraft`,
+    // `toolErrorHints` and `defaultTools` all live there.
+    let settings = home.settings().unwrap_or_default();
     let bash_options = bash_options_for(home);
     let mut all: Vec<_> = builtin_tools::DEFAULT_TOOLS
         .iter()
-        .map(|tool| (tool.name, tool.create(ctx, &bash_options)))
+        .map(|tool| {
+            if tool.name == "read" && settings.read_image_draft() {
+                (
+                    tool.name,
+                    HarnessTool::new(create_read_tool(
+                        ctx,
+                        Some(rpi_tools::tools::read::ReadToolOptions {
+                            image_processor: Some(Arc::new(
+                                rpi_tools::image_processing::InlineImageProcessor,
+                            )),
+                            // `readImageDraft`: ~0.4 MP draft on the whole image plus
+                            // `box` to zoom in at full resolution (Norvane 0117). Off
+                            // keeps upstream's schema, text and bytes.
+                            image_draft: true,
+                            ..Default::default()
+                        }),
+                    ))
+                    .with_replay(ToolReplay::Safe),
+                )
+            } else {
+                (tool.name, tool.create(ctx, &bash_options))
+            }
+        })
         .collect();
 
     if args.native_durable {
@@ -3563,10 +3588,6 @@ fn build_tools_bound(
     // Add PowerShell tool on Windows
     #[cfg(target_os = "windows")]
     all.push(("powershell", HarnessTool::new(create_powershell_tool(ctx))));
-
-    // Saved user defaults, read once from `home`: `defaultTools` and
-    // `toolErrorHints` both live there.
-    let settings = home.settings().unwrap_or_default();
 
     // `toolErrorHints`: append one English next-step line after a failed
     // read/edit/write/bash call, leaving the error text itself untouched. Off

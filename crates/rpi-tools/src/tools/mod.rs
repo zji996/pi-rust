@@ -18,6 +18,8 @@ pub use external::{
     ExternalToolDefinition,
 };
 pub use powershell::create_powershell_tool;
-pub use read::{create_read_tool, ProcessedImage, ReadImageProcessor, ReadToolOptions};
+pub use read::{
+    create_read_tool, ImageBox, ImageView, ProcessedImage, ReadImageProcessor, ReadToolOptions,
+};
 pub use tool_context::ExecutionToolContext;
 pub use write::create_write_tool;
