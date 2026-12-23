@@ -13,7 +13,8 @@ pub(crate) fn project_entry(
         }
         Entry::Compaction(compaction) => json!({
             "role":"compaction", "tokensBefore":compaction.tokens_before,
-            "retainedMessages":compaction.retained_tail.len(), "timestamp":compaction.base.timestamp
+            "retainedMessages":compaction.retained_tail.len(),
+            "summary":compaction.summary, "timestamp":compaction.base.timestamp
         }),
         _ => return Ok(None),
     };
