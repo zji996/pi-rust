@@ -3554,7 +3554,7 @@ fn build_tools_bound(
             if tool.name == "read" && settings.read_image_draft() {
                 (
                     tool.name,
-                    HarnessTool::new(create_read_tool(
+                    HarnessTool::new(rpi_tools::create_read_tool(
                         ctx,
                         Some(rpi_tools::tools::read::ReadToolOptions {
                             image_processor: Some(Arc::new(
@@ -3567,7 +3567,7 @@ fn build_tools_bound(
                             ..Default::default()
                         }),
                     ))
-                    .with_replay(ToolReplay::Safe),
+                    .with_replay(rpi_harness::types::ToolReplay::Safe),
                 )
             } else {
                 (tool.name, tool.create(ctx, &bash_options))

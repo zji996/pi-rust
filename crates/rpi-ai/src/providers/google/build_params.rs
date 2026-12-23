@@ -178,17 +178,9 @@ pub(crate) fn resolve_thinking_level(
 }
 
 /// The pi-level name used in diagnostics and as the wire/`thinkingLevelMap`
-/// key. `ThinkingLevel` itself carries no `as_str`.
-pub(crate) fn thinking_level_key(level: ThinkingLevel) -> &'static str {
-    match level {
-        ThinkingLevel::Off => "off",
-        ThinkingLevel::Minimal => "minimal",
-        ThinkingLevel::Low => "low",
-        ThinkingLevel::Medium => "medium",
-        ThinkingLevel::High => "high",
-        ThinkingLevel::Xhigh => "xhigh",
-        ThinkingLevel::Max => "max",
-    }
+/// key.
+pub(crate) fn thinking_level_key(level: ThinkingLevel) -> String {
+    level.as_str().to_string()
 }
 
 /// `thinkingConfig` for the disabled case. Mirrors

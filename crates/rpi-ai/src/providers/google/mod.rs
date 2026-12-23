@@ -307,14 +307,14 @@ async fn run_stream(
 
     // Mirror the TS `retryGoogleRequest` wrapper: only the initial request is
     // retryable, and the shared predicate classifies 408/409/429/5xx.
-    let signal = opts.signal.clone();
+    let idle_timeout = opts.stream_idle_timeout();
     let response = retry_provider_request(
-        move || {
-            let request = request.clone();
-            let signal = signal.clone();
+        || {
+            let request = &request;
+            let signal = &opts.signal;
             async move {
                 let response = tokio::select! {
-                    result = request.send() => result?,
+                    result = request.send(idle_timeout) => result?,
                     _ = signal.cancelled() => return Err(AiError::Abort {
                         message: "Request aborted".to_string(),
                     }),
