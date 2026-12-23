@@ -31,6 +31,11 @@ pub struct AnthropicMessagesCompat {
     pub supports_strict_tools: Option<bool>,
     /// Default: true for first-party Anthropic (except Haiku / Claude ≤ 4.4); false otherwise.
     pub supports_tool_references: Option<bool>,
+    /// Default: false. When true, hoist `image` blocks out of `tool_result.content[]`
+    /// into sibling `image` blocks in the same `user` message (keeping a short text
+    /// placeholder inside `tool_result.content[]`). For Anthropic-compatible proxies
+    /// that accept `image` blocks on `user` messages but reject them inside `tool_result`.
+    pub hoist_tool_result_images: Option<bool>,
 }
 
 impl AnthropicMessagesCompat {
@@ -61,6 +66,9 @@ impl AnthropicMessagesCompat {
         // except Haiku and Claude ≤ 4.4. The model catalog overrides this for
         // non-Anthropic providers (false).
         self.supports_tool_references.unwrap_or(true)
+    }
+    pub fn hoist_tool_result_images(&self) -> bool {
+        self.hoist_tool_result_images.unwrap_or(false)
     }
 }
 

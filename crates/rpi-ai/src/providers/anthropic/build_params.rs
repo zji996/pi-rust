@@ -1202,6 +1202,7 @@ pub fn convert_messages(
         messages,
         cache_control,
         allow_empty_signature,
+        false,
         deferred_tool_names,
         normalize_name,
         None,
@@ -1215,6 +1216,7 @@ fn convert_messages_checked(
     messages: &[Message],
     cache_control: Option<&CacheControlEphemeral>,
     allow_empty_signature: bool,
+    hoist_tool_result_images: bool,
     normalize_name: &dyn Fn(&str) -> String,
     model: &Model,
 ) -> (Vec<AnthropicMessage>, bool) {
@@ -1223,6 +1225,7 @@ fn convert_messages_checked(
         messages,
         cache_control,
         allow_empty_signature,
+        hoist_tool_result_images,
         &BTreeSet::new(),
         normalize_name,
         Some(&mut history),
@@ -1234,6 +1237,7 @@ fn convert_messages_impl<'message>(
     messages: &'message [Message],
     cache_control: Option<&CacheControlEphemeral>,
     allow_empty_signature: bool,
+    hoist_tool_result_images: bool,
     deferred_tool_names: &BTreeSet<String>,
     normalize_name: &dyn Fn(&str) -> String,
     mut canonical: Option<&mut CanonicalHistory<'_, 'message>>,
@@ -1378,6 +1382,7 @@ fn convert_messages_impl<'message>(
                     }
                     let (tool_result, siblings) = convert_tool_result(
                         tr,
+                        hoist_tool_result_images,
                         deferred_tool_names,
                         &mut loaded_tool_names,
                         normalize_name,
@@ -1409,14 +1414,21 @@ fn convert_messages_impl<'message>(
     params
 }
 
-/// Build the `tool_result` + sibling `tool_reference` blocks for one
-/// `ToolResultMessage`. Mirrors `convertToolResult`. When the result carries
+/// Text placeholder kept inside `tool_result.content[]` when an image block is
+/// hoisted out to a sibling `image` block on the enclosing `user` message.
+const HOISTED_TOOL_RESULT_IMAGE_PLACEHOLDER: &str = "[image attached after tool_result]";
+
+/// Build the `tool_result` + sibling `tool_reference`/hoisted `image` blocks for
+/// one `ToolResultMessage`. Mirrors `convertToolResult`. When the result carries
 /// `added_tool_names` that are deferred AND not yet loaded, the tool_result's
 /// content is replaced with `tool_reference` blocks and the actual text/images are
 /// emitted as sibling content (Anthropic rejects mixing references with
-/// ordinary content in a single tool_result).
+/// ordinary content in a single tool_result). Otherwise, when
+/// `hoist_tool_result_images` is true, image blocks are replaced with a short
+/// text placeholder and emitted as sibling `image` blocks after the tool results.
 fn convert_tool_result(
     msg: &ToolResultMessage,
+    hoist_tool_result_images: bool,
     deferred_tool_names: &BTreeSet<String>,
     loaded: &mut BTreeSet<String>,
     normalize_name: &dyn Fn(&str) -> String,
@@ -1446,6 +1458,14 @@ fn convert_tool_result(
             is_error: msg.is_error,
         };
         (tool_result, siblings)
+    } else if hoist_tool_result_images {
+        let (content, siblings) = hoist_tool_result_images_to_siblings(converted_content);
+        let tool_result = AnthropicContentBlock::ToolResult {
+            tool_use_id: msg.tool_call_id.clone(),
+            content: Some(content),
+            is_error: msg.is_error,
+        };
+        (tool_result, siblings)
     } else {
         let tool_result = AnthropicContentBlock::ToolResult {
             tool_use_id: msg.tool_call_id.clone(),
@@ -1453,6 +1473,42 @@ fn convert_tool_result(
             is_error: msg.is_error,
         };
         (tool_result, Vec::new())
+    }
+}
+
+/// Replace any `image` blocks inside a `tool_result` with a short text
+/// placeholder and return those images as sibling `user` content blocks in
+/// their original order. Text-only tool results are returned unchanged.
+fn hoist_tool_result_images_to_siblings(
+    converted: ToolResultContent,
+) -> (ToolResultContent, Vec<AnthropicContentBlock>) {
+    match converted {
+        ToolResultContent::Text(s) => (ToolResultContent::Text(s), Vec::new()),
+        ToolResultContent::Blocks(blocks) => {
+            if !blocks
+                .iter()
+                .any(|b| matches!(b, AnthropicToolResultBlock::Image { .. }))
+            {
+                return (ToolResultContent::Blocks(blocks), Vec::new());
+            }
+            let mut kept: Vec<AnthropicToolResultBlock> = Vec::with_capacity(blocks.len());
+            let mut siblings: Vec<AnthropicContentBlock> = Vec::new();
+            for block in blocks {
+                match block {
+                    AnthropicToolResultBlock::Image { source } => {
+                        kept.push(AnthropicToolResultBlock::Text {
+                            text: HOISTED_TOOL_RESULT_IMAGE_PLACEHOLDER.into(),
+                        });
+                        siblings.push(AnthropicContentBlock::Image {
+                            source,
+                            cache_control: None,
+                        });
+                    }
+                    other => kept.push(other),
+                }
+            }
+            (ToolResultContent::Blocks(kept), siblings)
+        }
     }
 }
 
@@ -1894,21 +1950,25 @@ fn build_params_internal(
     .then(|| canonical_text_message_count(&ctx.messages, model))
     .flatten();
     let direct_text = direct_text_message_count.is_some();
+    let hoist_images = compat.hoist_tool_result_images();
     let messages = if direct_text {
         Vec::new()
     } else if compat.tool_references() {
-        convert_messages(
+        convert_messages_impl(
             &transformed,
             cache_ref,
             compat.empty_signature(),
+            hoist_images,
             &deferred_names,
             &|name: &str| name.to_string(),
+            None,
         )
     } else {
         let (wire, canonical) = convert_messages_checked(
             &ctx.messages,
             cache_ref,
             compat.empty_signature(),
+            hoist_images,
             &|name: &str| name.to_string(),
             model,
         );
@@ -1916,12 +1976,14 @@ fn build_params_internal(
             wire
         } else {
             let transformed = transform_messages(&ctx.messages, model);
-            convert_messages(
+            convert_messages_impl(
                 &transformed,
                 cache_ref,
                 compat.empty_signature(),
+                hoist_images,
                 &BTreeSet::new(),
                 &|name: &str| name.to_string(),
+                None,
             )
         }
     };
@@ -2231,6 +2293,7 @@ mod tests {
             &messages,
             None,
             false,
+            false,
             &|name: &str| name.to_string(),
             &model,
         );
@@ -2272,6 +2335,7 @@ mod tests {
         let (actual, canonical) = convert_messages_checked(
             &messages,
             None,
+            false,
             false,
             &|name: &str| name.to_string(),
             &model,
@@ -2353,6 +2417,7 @@ mod tests {
                                 let (checked, canonical) = convert_messages_checked(
                                     prefix,
                                     None,
+                                    false,
                                     false,
                                     &|name: &str| name.to_string(),
                                     &model,
